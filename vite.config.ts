@@ -11,6 +11,9 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  // Écoute sur toutes les interfaces et accepte les hôtes de prévisualisation
+  server: { host: "0.0.0.0", allowedHosts: true },
+  preview: { host: "0.0.0.0", allowedHosts: true },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
