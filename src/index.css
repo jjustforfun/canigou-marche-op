@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Dela Gothic One";
+  src: url("./assets/fonts/dela.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url("./assets/fonts/figtree.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Dela Gothic One", "Arial Black", sans-serif;
+  --font-sans: "Figtree", "Segoe UI", sans-serif;
+  /* Relevées sur l'affiche officielle : nuit, bleu, turquoise, corail, ciel */
+  --color-night: #0a2438;
+  --color-deep: #0d4460;
+  --color-teal: #0c7c76;
+  --color-teal-bright: #14a098;
+  --color-snow: #f5fafd;
+  --color-frost: #dbe9f2;
+  --color-ember: #ffc862;
+  --color-coral: #d03540;
+  --color-ink: #0b2a3f;
+  --color-ink-soft: #3d5a6d;
+}
+
+html {
+  background: var(--color-night);
+  scrollbar-color: var(--color-teal-bright) var(--color-night);
+}
+body {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+::selection {
+  background: var(--color-ember);
+  color: var(--color-ink);
+}
+:focus-visible {
+  outline: 3px solid var(--color-ember);
+  outline-offset: 3px;
+}
+
+/* Coins en escalier : tout l'habillage est taillé dans la même grille que la scène */
+.notch {
+  --n: 6px;
+  clip-path: polygon(
+    0 calc(var(--n) * 2), var(--n) calc(var(--n) * 2), var(--n) var(--n), calc(var(--n) * 2) var(--n), calc(var(--n) * 2) 0,
+    calc(100% - var(--n) * 2) 0, calc(100% - var(--n) * 2) var(--n), calc(100% - var(--n)) var(--n), calc(100% - var(--n)) calc(var(--n) * 2), 100% calc(var(--n) * 2),
+    100% calc(100% - var(--n) * 2), calc(100% - var(--n)) calc(100% - var(--n) * 2), calc(100% - var(--n)) calc(100% - var(--n)), calc(100% - var(--n) * 2) calc(100% - var(--n)), calc(100% - var(--n) * 2) 100%,
+    calc(var(--n) * 2) 100%, calc(var(--n) * 2) calc(100% - var(--n)), var(--n) calc(100% - var(--n)), var(--n) calc(100% - var(--n) * 2), 0 calc(100% - var(--n) * 2)
+  );
+}
+.notch-sm {
+  --n: 4px;
+  clip-path: polygon(
+    0 var(--n), var(--n) var(--n), var(--n) 0, calc(100% - var(--n)) 0, calc(100% - var(--n)) var(--n), 100% var(--n),
+    100% calc(100% - var(--n)), calc(100% - var(--n)) calc(100% - var(--n)), calc(100% - var(--n)) 100%, var(--n) 100%, var(--n) calc(100% - var(--n)), 0 calc(100% - var(--n))
+  );
+}
+
+/* Boutons : une face et une tranche, comme un bloc qu'on enfonce */
+.block-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 48px;
+  padding: 0.6rem 1.15rem 0.85rem;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: inset 0 -5px 0 rgb(0 0 0 / 0.2);
+  transition: padding 90ms, box-shadow 90ms, background-color 160ms;
+}
+.block-btn:active {
+  padding-top: 0.8rem;
+  padding-bottom: 0.65rem;
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.2);
+}
+.block-btn:focus-visible,
+.notch-sm:focus-visible {
+  outline-offset: -5px;
+  outline-color: var(--color-ink);
+}
+.on-dark:focus-visible {
+  outline-color: var(--color-ember);
+}
+
+/* Bande inclinée de l'affiche */
+.band {
+  display: inline-block;
+  font-family: var(--font-display);
+  line-height: 1.12;
+  transform: rotate(var(--tilt, -2deg));
+  transform-origin: left center;
+}
+
+/* Réglette d'heure */
+.range {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+}
+.range::-webkit-slider-runnable-track {
+  height: 10px;
+  background: linear-gradient(90deg, #143a63, #c79aa4 18%, #ffc3a0 26%, #86c4ee 55%, #93ccf0);
+}
+.range::-moz-range-track {
+  height: 10px;
+  background: linear-gradient(90deg, #143a63, #c79aa4 18%, #ffc3a0 26%, #86c4ee 55%, #93ccf0);
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -8px;
+  background: var(--color-ember);
+  box-shadow: inset 0 -5px 0 rgb(0 0 0 / 0.22);
+}
+.range::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-ember);
+  box-shadow: inset 0 -5px 0 rgb(0 0 0 / 0.22);
+}
+
+.loader i {
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: var(--color-snow);
+  animation: flake 1.5s infinite cubic-bezier(0.5, 0, 0.8, 0.6);
+}
+@keyframes flake {
+  0% {
+    transform: translateY(-46px) rotate(0);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(26px) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+.rise {
+  animation: rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .loader i {
+    animation: none;
+  }
+}
