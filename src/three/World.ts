@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { PRODUCTS, type PickId } from "../data/content";
 import { fbm, hash, heightfield, noise2, shared, voxMaterial, type Vox, type VoxMaterial } from "./voxel";
 import * as M from "./models";
@@ -110,6 +115,17 @@ const TR = {
 };
 export const timeAt = (u: number) => pchip(TIMES.map((t) => t[0]), TIMES.map((t) => t[1]), u);
 
+/**
+ * Détection de qualité, lue tôt : les matériaux sont créés dans les
+ * initialiseurs de champs, avant le corps du constructeur.
+ * `?qualite=haute` force le mode complet (PBR + post-processing).
+ */
+function detectQuality() {
+  const forceHigh = new URLSearchParams(location.search).get("qualite") === "haute";
+  const low = !forceHigh && (matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency ?? 8) <= 4);
+  return { low, forceHigh };
+}
+
 /* ------------------------------------------------------------------ */
 /* Lumières selon l'heure                                              */
 /* ------------------------------------------------------------------ */
@@ -120,6 +136,9 @@ interface LightKey {
   mid: number;
   low: number;
   fog: number;
+  /** Portée du brouillard : plus courte à l'aube / la nuit, plus ouverte le jour */
+  fogNear: number;
+  fogFar: number;
   sun: number;
   si: number;
   dir: [number, number, number];
@@ -128,13 +147,18 @@ interface LightKey {
   hi: number;
   night: number;
 }
+/**
+ * Ambiances revues pour le contraste : hémisphérique abaissée, soleil
+ * renforcé — les ombres et les faces non éclairées gagnent en profondeur
+ * au lieu d'être lavées (l'ancien `hi` à 2,65 écrasait tout le relief).
+ */
 const LIGHT: LightKey[] = [
-  { h: 6.5, top: 0x071a33, mid: 0x143a63, low: 0x3f6c9c, fog: 0x2b5180, sun: 0xa9c4ff, si: 0.95, dir: [-0.55, 0.7, 0.55], sky: 0x6f9be0, ground: 0x2b3a58, hi: 1.25, night: 1 },
-  { h: 7.3, top: 0x18365f, mid: 0x4f6ea3, low: 0xc79aa4, fog: 0x7a7fa6, sun: 0xffb9a0, si: 0.6, dir: [0.4, 0.3, 1], sky: 0x8fa6dc, ground: 0x4a4a68, hi: 1.8, night: 0.85 },
-  { h: 8.05, top: 0x4f7bb8, mid: 0xb9a3c4, low: 0xffc3a0, fog: 0xe3b7ae, sun: 0xffb27c, si: 2.6, dir: [0.55, 0.42, 1], sky: 0xc9c3ee, ground: 0xa88a80, hi: 2.35, night: 0.3 },
-  { h: 9.3, top: 0x4a93d1, mid: 0x9ccbea, low: 0xffe6d0, fog: 0xdfe0e6, sun: 0xffdcae, si: 2.7, dir: [0.25, 0.62, 0.9], sky: 0xcfe4ff, ground: 0xbfab96, hi: 2.6, night: 0.1 },
-  { h: 11, top: 0x3b8fd6, mid: 0x86c4ee, low: 0xe2f2fb, fog: 0xd6e8f3, sun: 0xfff1d8, si: 2.7, dir: [-0.35, 0.85, 0.75], sky: 0xd6ebff, ground: 0xc4b59e, hi: 2.65, night: 0.05 },
-  { h: 13, top: 0x3f97da, mid: 0x93ccf0, low: 0xeaf6fb, fog: 0xdcecf4, sun: 0xfff3dc, si: 2.7, dir: [-0.8, 0.8, 0.5], sky: 0xd9edff, ground: 0xc8b89f, hi: 2.65, night: 0.03 },
+  { h: 6.5, top: 0x071a33, mid: 0x143a63, low: 0x3f6c9c, fog: 0x2b5180, fogNear: 170, fogFar: 1150, sun: 0xa9c4ff, si: 1.15, dir: [-0.55, 0.7, 0.55], sky: 0x6f9be0, ground: 0x2b3a58, hi: 0.95, night: 1 },
+  { h: 7.3, top: 0x18365f, mid: 0x4f6ea3, low: 0xc79aa4, fog: 0x7a7fa6, fogNear: 190, fogFar: 1220, sun: 0xffb9a0, si: 0.75, dir: [0.4, 0.3, 1], sky: 0x8fa6dc, ground: 0x4a4a68, hi: 1.45, night: 0.85 },
+  { h: 8.05, top: 0x4f7bb8, mid: 0xb9a3c4, low: 0xffc3a0, fog: 0xe3b7ae, fogNear: 220, fogFar: 1320, sun: 0xffb27c, si: 2.9, dir: [0.55, 0.42, 1], sky: 0xc9c3ee, ground: 0xa88a80, hi: 1.95, night: 0.3 },
+  { h: 9.3, top: 0x4a93d1, mid: 0x9ccbea, low: 0xffe6d0, fog: 0xdfe0e6, fogNear: 250, fogFar: 1450, sun: 0xffdcae, si: 3.0, dir: [0.25, 0.62, 0.9], sky: 0xcfe4ff, ground: 0xbfab96, hi: 2.1, night: 0.1 },
+  { h: 11, top: 0x3b8fd6, mid: 0x86c4ee, low: 0xe2f2fb, fog: 0xd6e8f3, fogNear: 260, fogFar: 1480, sun: 0xfff1d8, si: 3.05, dir: [-0.35, 0.85, 0.75], sky: 0xd6ebff, ground: 0xc4b59e, hi: 2.15, night: 0.05 },
+  { h: 13, top: 0x3f97da, mid: 0x93ccf0, low: 0xeaf6fb, fog: 0xdcecf4, fogNear: 260, fogFar: 1480, sun: 0xfff3dc, si: 3.05, dir: [-0.8, 0.8, 0.5], sky: 0xd9edff, ground: 0xc8b89f, hi: 2.15, night: 0.03 },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -185,9 +209,10 @@ export class World {
   private time = 0;
   private w = 1;
   private h = 1;
-  private low: boolean;
+  private quality = detectQuality();
+  private low = this.quality.low;
   private calm: boolean;
-  private forceHigh: boolean;
+  private forceHigh = this.quality.forceHigh;
   private dpr: number;
   private slow = 0;
 
@@ -211,9 +236,9 @@ export class World {
   private focused = -1;
   private flight: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; k: number; d: number } | null = null;
 
-  private staticMat = voxMaterial("static");
+  private staticMat = voxMaterial("static", !this.low);
   private stallMats: VoxMaterial[] = [];
-  private titleMat = voxMaterial("dissolve");
+  private titleMat = voxMaterial("dissolve", !this.low);
   private titleGroup = new THREE.Group();
   private stalls: THREE.Mesh[] = [];
   private sellers: THREE.Mesh[] = [];
@@ -221,10 +246,16 @@ export class World {
 
   private sun = new THREE.DirectionalLight(0xffffff, 1);
   private hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1);
+  /** Rebond chaud renvoyé par le sol, à l'opposé du soleil (sans ombre) */
+  private bounce = new THREE.DirectionalLight(0xffe3c0, 0);
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private buntings: { m: THREE.Mesh; ph: number }[] = [];
   private lamps: THREE.PointLight[] = [];
   /** Lampe d'étal : elle suit le produit présenté */
   private keyLamp = new THREE.PointLight(0xffe2b8, 0, 34, 1.1);
-  private fog = new THREE.Fog(0x2b5180, 240, 1500);
+  private fog = new THREE.Fog(0x2b5180, 170, 1150);
   private sky!: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private stars!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private glowMat!: THREE.ShaderMaterial;
@@ -260,16 +291,15 @@ export class World {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const params = new URLSearchParams(location.search);
-    this.forceHigh = params.get("qualite") === "haute";
-    this.low = !this.forceHigh && (matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency ?? 8) <= 4);
     this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1;
+    // ACES remplace Neutral : les hautes lumières de neige roulent en douceur
+    // au lieu d'être tronquées, les couleurs gardent leur saturation au soleil.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.dpr = Math.min(devicePixelRatio || 1, this.low ? 1.4 : 1.75);
     this.renderer.setPixelRatio(this.dpr);
@@ -285,6 +315,7 @@ export class World {
     this.buildTitle();
     this.buildSnow();
     this.buildParticles();
+    this.buildPost();
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enabled = false;
@@ -347,11 +378,22 @@ export class World {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
+      uniforms: {
+        top: { value: new THREE.Color() },
+        mid: { value: new THREE.Color() },
+        low: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSunCol: { value: new THREE.Color(1, 1, 1) },
+        uSunI: { value: 1 },
+      },
       vertexShader: "varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
       fragmentShader: `varying vec3 d; uniform vec3 top; uniform vec3 mid; uniform vec3 low;
+        uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uSunI;
         void main(){ float h = normalize(d).y;
           vec3 c = mix(low, mid, smoothstep(-0.02, 0.22, h)); c = mix(c, top, smoothstep(0.16, 0.62, h));
+          // Halo solaire : disque net + diffusion large, pour raccrocher le ciel à la lumière de scène
+          float s = max(dot(normalize(d), uSunDir), 0.0);
+          c += uSunCol * (pow(s, 700.0) * 2.4 + pow(s, 24.0) * 0.22 + pow(s, 4.0) * 0.07) * uSunI;
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
@@ -380,6 +422,9 @@ export class World {
 
   private buildLights() {
     this.scene.add(this.hemi, this.sun, this.sun.target);
+    // Rebond au sol : direction opposée au soleil, teinte chaude du terrain
+    this.scene.add(this.bounce, this.bounce.target);
+    this.bounce.target.position.set(10, 0, 8);
     this.sun.castShadow = true;
     const s = this.sun.shadow;
     s.mapSize.setScalar(this.low ? 1536 : 3072);
@@ -389,8 +434,10 @@ export class World {
     s.camera.bottom = -120;
     s.camera.near = 10;
     s.camera.far = 620;
-    s.bias = -0.0006;
-    s.normalBias = 0.35;
+    s.bias = -0.0004;
+    // 0,35 décollait les ombres des demi-voxels (personnes, étals) ; 0,18 les plaque au sol
+    s.normalBias = 0.18;
+    s.radius = this.low ? 2 : 4;
     this.sun.target.position.set(10, 0, 8);
 
     this.scene.add(this.keyLamp);
@@ -446,6 +493,10 @@ export class World {
           return n > 0.62 ? 0xc3cfda : 0x6d7884;
         }
         if (plaza) {
+          // anneau de pavés autour du sapin (z local : le mesh est décalé de +14)
+          const dTree = Math.hypot(x, z + 54);
+          if (dTree > 20 && dTree < 21.6) return 0x8f8578;
+          if (Math.hypot(x - 24, z - 36) < 1.7 || Math.hypot(x + 30, z - 18) < 1.7) return 0x4a5058;
           if (Math.abs(((x + 200) % 40) - 1) < 1.1 || Math.abs(((z + 200) % 40) - 1) < 1.1) return 0x99938a;
           if (n > 0.64) return 0xeaf1f7;
           return hash(x, 5, z) > 0.5 ? 0xdcc7a2 : 0xd3bd97;
@@ -507,8 +558,9 @@ export class World {
         const line = 74 + fbm(x * 0.02, z * 0.02 + 5, 3) * 56;
         const r = hash(x, 4, z);
         if (h > line) return side ? (r > 0.8 ? 0xc6d5e3 : 0xeaf2fa) : r > 0.5 ? 0xf7fbff : 0xe9f2fb;
-        if (h > line - 24) return side ? 0x6d7b88 : r > 0.45 ? 0xdbe7f1 : 0x7d8b92;
-        if (h > 22) return r > 0.5 ? 0x3c6156 : 0x33574f;
+        // strates rocheuses : bandes alternées sur les flancs, surtout visibles de loin
+        if (h > line - 24) return side ? (Math.floor(h / 7) % 2 ? 0x5f6f7e : 0x76879a) : r > 0.45 ? 0xdbe7f1 : 0x7d8b92;
+        if (h > 22) return side ? (Math.floor(h / 15) % 2 ? 0x2e4f45 : 0x3c6156) : r > 0.5 ? 0x3c6156 : 0x33574f;
         return r > 0.5 ? 0x5c7f6c : 0x6d8d78;
       },
       -6,
@@ -526,6 +578,50 @@ export class World {
         rows.push({ x: 178 + i * 11, z: -80 + k * 8 + i * 2, r: hash(k, i) * 3, s: 1.25 });
       }
     this.instanced(M.vine(), rows.map((r) => ({ ...r, y: 0 })));
+    this.buildDressing();
+  }
+
+  /** Micro-décor instancié : congères contre les obstacles, herbes sèches, caisses. */
+  private buildDressing() {
+    const drifts: { x: number; z: number; r: number; s: number }[] = [];
+    STALL_POS.forEach(({ side, z }, i) => {
+      drifts.push({ x: side * 12.3, z: z - 8, r: i * 1.3, s: 0.8 + hash(i, 1) * 0.5 });
+      drifts.push({ x: side * 12.3, z: z + 8, r: i * 2.1, s: 0.8 + hash(i, 2) * 0.5 });
+    });
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.2;
+      drifts.push({ x: Math.cos(a) * 23.5, z: -40 + Math.sin(a) * 19, r: a, s: 0.85 + hash(i, 4) * 0.4 });
+    }
+    for (let i = 0; i < 9; i++) drifts.push({ x: -64 + i * 16, z: -74 + (hash(i, 6) - 0.5) * 2, r: i * 0.9, s: 0.8 + hash(i, 7) * 0.5 });
+    drifts.push(
+      { x: -20, z: -10, r: 2, s: 1 },
+      { x: 14, z: -9, r: 4, s: 0.9 },
+      { x: -34, z: -8, r: 1, s: 1.05 },
+      { x: 38, z: -60, r: 3, s: 1 },
+      { x: 60, z: -44, r: 5, s: 0.9 },
+      { x: -49, z: -157, r: 2.4, s: 1.1 },
+      { x: -63, z: -157, r: 0.7, s: 1 },
+    );
+    for (const [x, z] of [[-34, 66], [34, 66], [-34, 28], [34, 28], [-34, -4], [34, -4]])
+      drifts.push({ x: x + 1.6, z: z + 1.2, r: x, s: 0.62 });
+    for (let v = 0; v < 3; v++) this.instanced(M.snowDrift(v + 1), drifts.filter((_, i) => i % 3 === v), true);
+
+    const tufts: { x: number; z: number; r: number; s: number }[] = [];
+    for (const [x, z] of [[-72, 60], [-72, 22], [76, 74], [76, 34], [76, -4], [-40, 90], [48, 91]])
+      for (let i = 0; i < 3; i++)
+        tufts.push({ x: x + (hash(i, x, z) - 0.5) * 7, z: z + (hash(i, z, x) - 0.5) * 7, r: hash(i, 9, x) * 3, s: 0.32 + hash(i, 5, z) * 0.18 });
+    for (let i = 0; i < 16; i++)
+      tufts.push({ x: 92 + hash(i, 11) * 52, z: -48 + hash(i, 12) * 130, r: hash(i, 13) * 3, s: 0.32 + hash(i, 14) * 0.18 });
+    for (let i = 0; i < 10; i++)
+      tufts.push({ x: -70 + i * 14 + (hash(i, 15) - 0.5) * 4, z: -72.5, r: hash(i, 16) * 3, s: 0.3 + hash(i, 17) * 0.15 });
+    for (let v = 0; v < 3; v++) this.instanced(M.grassTuft(v + 7), tufts.filter((_, i) => i % 3 === v));
+
+    this.mesh(M.crateStack(), -30, 0.2, -73, 0.2);
+    this.mesh(M.crateStack(), 34, 0.2, -73, -0.15);
+    this.mesh(M.crateStack(), 88, 0.2, 24, 0.4);
+    this.mesh(M.barrel(), -28, 0.2, 30, 0);
+    this.mesh(M.barrel(), 62, 0.2, -44, 0.7);
+    this.mesh(M.barrel(), 14.5, 0.2, -18, 0.3);
   }
 
   private buildTown() {
@@ -634,7 +730,7 @@ export class World {
     // Étals
     PRODUCTS.forEach((p, i) => {
       const { side, z } = STALL_POS[i];
-      const mat = voxMaterial("assemble");
+      const mat = voxMaterial("assemble", !this.low);
       this.stallMats.push(mat);
       const m = new THREE.Mesh(M.stall(p.accent).build({ assemble: true }), mat.material);
       m.customDepthMaterial = mat.depth;
@@ -709,6 +805,7 @@ export class World {
       const L = Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.7);
       const m = this.mesh(M.bunting(L, sag).build({ scale: 0.7 }), x0, y, z0, -Math.atan2(z1 - z0, x1 - x0));
       m.receiveShadow = false;
+      this.buntings.push({ m, ph: this.buntings.length * 1.7 });
     };
     flags(-24, 90, 24, 90, 24, 3);
     flags(-34, -4, -26, -36, 23, 4);
@@ -1016,6 +1113,51 @@ export class World {
     this.scene.add(this.steam);
   }
 
+  /**
+   * Chaîne de post-traitement (machines capables uniquement) :
+   * rendu HDR dans un render-target MSAA ×4 (l'anti-crénelage qui manquait
+   * le plus aux arêtes de voxels), bloom très léger réservé aux sources
+   * lumineuses, étalonnage doux + vignette, puis OutputPass (ACES + sRGB).
+   * En mode `low`, on garde le rendu direct (MSAA du canvas suffit).
+   */
+  private buildPost() {
+    if (this.low) return;
+    const w = this.canvas.clientWidth || window.innerWidth || 1;
+    const h = this.canvas.clientHeight || window.innerHeight || 1;
+    const rt = new THREE.WebGLRenderTarget(Math.round(w * this.dpr), Math.round(h * this.dpr), {
+      type: THREE.HalfFloatType,
+      samples: 4,
+      colorSpace: THREE.LinearSRGBColorSpace,
+    });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.32, 0.45, 1.05);
+    this.composer.addPass(this.bloomPass);
+    const grade = {
+      uniforms: {
+        tDiffuse: { value: null },
+        uSat: { value: 1.07 },
+        uVig: { value: 0.2 },
+        uTint: { value: new THREE.Color(1, 1, 1) },
+      },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform vec3 uTint; varying vec2 vUv;
+        void main(){
+          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          c = mix(vec3(l), c, uSat) * uTint;
+          vec2 d = vUv - 0.5;
+          c *= 1.0 - uVig * smoothstep(0.32, 0.98, dot(d, d) * 2.4);
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    };
+    this.gradePass = new ShaderPass(grade);
+    this.composer.addPass(this.gradePass);
+    this.composer.addPass(new OutputPass());
+    this.composer.setPixelRatio(this.dpr);
+    this.composer.setSize(w, h);
+  }
+
   private addPick(
     id: PickId,
     obj: THREE.Object3D,
@@ -1224,6 +1366,10 @@ export class World {
     this.h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(this.w, this.h, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.dpr);
+      this.composer.setSize(this.w, this.h);
+    }
     this.camera.aspect = this.w / this.h;
     if (this.glowMat) this.glowMat.uniforms.uH.value = this.h * this.dpr;
   }
@@ -1255,6 +1401,8 @@ export class World {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
     });
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 
@@ -1315,6 +1463,8 @@ export class World {
     const hTarget = this.manualHours ?? timeAt(this.u);
     this.hours += (hTarget - this.hours) * Math.min(1, ease * 1.2);
     const night = this.applyLight(this.hours);
+    // Scintillement très léger de l'éclat des ampoules (calmé si reduced-motion)
+    if (!this.calm) shared.uGlow.value *= 0.97 + 0.03 * Math.sin(this.time * 6.3) + 0.012 * Math.sin(this.time * 17.7);
 
     // Titre : les blocs fondent en neige
     const dis = THREE.MathUtils.clamp((this.u - 0.08) / 0.72, 0, 1);
@@ -1391,7 +1541,23 @@ export class World {
     this.hemi.intensity = mix(a.hi, b.hi);
     this.v1.set(mix(a.dir[0], b.dir[0]), mix(a.dir[1], b.dir[1]), mix(a.dir[2], b.dir[2])).normalize();
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.v1, 300);
+    this.fog.near = mix(a.fogNear, b.fogNear);
+    this.fog.far = mix(a.fogFar, b.fogFar);
     const night = mix(a.night, b.night);
+    // Rebond au sol : depuis l'opposé du soleil, teinte chaude du terrain
+    this.bounce.color.copy(this.hemi.groundColor);
+    this.bounce.intensity = this.sun.intensity * 0.16 * (1 - night * 0.55);
+    this.bounce.position.set(10 - this.v1.x * 170, 38, 8 - this.v1.z * 170);
+    // Halo solaire accroché au ciel
+    u.uSunDir.value.copy(this.v1);
+    u.uSunCol.value.copy(this.sun.color);
+    u.uSunI.value = THREE.MathUtils.clamp(this.sun.intensity / 2.6, 0.06, 1.25) * (1 - night * 0.5);
+    // Post-traitement : bloom pour les sources, teinte/vignette selon l'heure
+    if (this.bloomPass) this.bloomPass.strength = 0.1 + night * 0.3;
+    if (this.gradePass) {
+      this.gradePass.uniforms.uTint.value.setRGB(1.04 - 0.09 * night, 1.0 - 0.01 * night, 0.96 + 0.09 * night);
+      this.gradePass.uniforms.uVig.value = 0.15 + 0.13 * night;
+    }
     shared.uGlow.value = 0.32 + night * 0.95;
     this.lamps.forEach((l) => (l.intensity = night * 105 * l.userData.k));
     this.glowMat.uniforms.uK.value = 0.12 + night * 0.88;
@@ -1478,6 +1644,14 @@ export class World {
   }
 
   private moveThings(dt: number, night: number) {
+    // Fanions qui vibrent dans le vent (amplitude liée aux bourrasques)
+    if (!this.calm) {
+      const k = 0.35 + Math.min(1, Math.abs(this.wind) / 24);
+      for (const b of this.buntings) {
+        b.m.rotation.x = Math.sin(this.time * 1.7 + b.ph) * 0.045 * k;
+        b.m.rotation.z = Math.sin(this.time * 1.13 + b.ph * 1.3) * 0.02 * k;
+      }
+    }
     if (!this.calm)
       for (const m of this.movers) {
         m.obj.position.x += m.v * dt;
@@ -1629,8 +1803,12 @@ export class World {
     this.stars.position.copy(cam.position);
     this.snowMat.uniforms.uCam.value.copy(cam.position);
     this.frame++;
-    if (this.frame % 2 === 0 || this.frame < 4) this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.render(this.scene, cam);
+    // Ombres rafraîchies à chaque image sur machine capable (la version
+    // toutes les 2 images faisait « marcher » les ombres des passants) ;
+    // une image sur deux en mode low.
+    if (!this.low || this.frame % 2 === 0 || this.frame < 4) this.renderer.shadowMap.needsUpdate = true;
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, cam);
     if (this.onPins) {
       const pins: PinState[] = [];
       this.pickables.forEach((p, id) => {

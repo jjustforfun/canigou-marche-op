@@ -438,6 +438,11 @@ export function stall(accent: number) {
     return (x + y) % 4 === 0 ? accent : CANVAS;
   });
   v.box(-8, 4, 2, 8, 4, 5, WOOD);
+  // lèvre du comptoir : elle dépasse d'un voxel côté client, l'œil accroche dessus
+  v.box(-9, 3, 6, 9, 3, 6, (x) => (Math.abs(x) % 4 === 0 ? accent : CANVAS));
+  v.box(-9, 4, 6, 9, 4, 6, WOOD_D);
+  // jupe d'ombre au pied, face client
+  v.box(-9, 0, 6, 9, 1, 6, (x, y) => (y === 0 ? WOOD_D : (x + y) % 4 === 0 ? accent : CANVAS));
   // réserve
   v.box(-7, 0, -4, -4, 2, -2, (x, y) => ((x + y) & 1 ? WOOD : WOOD_D));
   v.box(4, 0, -4, 6, 1, -2, (x, y) => ((x + y) & 1 ? WOOD : WOOD_D));
@@ -511,6 +516,9 @@ export function gallery(width: number, seed: number) {
       v.set(x, 14, z, 0xaab2b9);
       v.set(x, 15, z, 0xc6ccd1);
     }
+    // glaçons accrochés au bord de l'auvent
+    if (x % 4 === 0) v.set(x, 13, 8, 0xdff2fb);
+    if (x % 9 === 0) v.set(x, 12, 8, 0xcfe9f7);
     for (let z = -D; z < 0; z++) v.set(x, H, z, 0xb9c0c6);
     for (let y = 0; y <= H; y++) v.set(x, y, -D, 0xc9cdd0);
   }
@@ -536,6 +544,9 @@ export function canopy(r = 22) {
   for (let i = 0; i < 40; i++) {
     const a = (i / 40) * Math.PI * 2;
     v.set(Math.round(Math.cos(a) * (r - 1)), 25, Math.round(Math.sin(a) * (r - 1)), BULBS[i % 5], 1);
+    // glaçons au bord du disque
+    if (i % 3 === 0) v.set(Math.round(Math.cos(a) * (r - 1)), 24, Math.round(Math.sin(a) * (r - 1)), 0xdff2fb);
+    if (i % 9 === 0) v.set(Math.round(Math.cos(a) * (r - 1)), 23, Math.round(Math.sin(a) * (r - 1)), 0xcfe9f7);
   }
   // terrasse
   for (const [x, z] of [
@@ -1009,6 +1020,70 @@ export function lampPost() {
   v.set(-3, 18, 0, 0xd8263a);
   v.set(3, 18, 0, 0xd8263a);
   v.set(0, 18, 1, 0xf0b429);
+  return v;
+}
+
+/** Congère basse : damier de neige tassée adossée au vent (quelques voxels) */
+export function snowDrift(seed: number) {
+  const v = new Vox();
+  for (let x = -3; x <= 3; x++)
+    for (let z = -2; z <= 2; z++) {
+      const d = Math.hypot(x / 1.5, z) + (hash(x + seed, z, 3) - 0.5) * 0.9;
+      if (d > 2.1) continue;
+      v.set(x, 0, z, hash(x, 1, z + seed) > 0.45 ? 0xf2f8ff : 0xdfeaf6);
+      if (d < 1.15) v.set(x, 1, z, 0xf7fbff, 0, true);
+      if (d < 0.45 && hash(x, 5, z + seed) > 0.4) v.set(x, 2, z, 0xfbfdff, 0, true);
+    }
+  return v;
+}
+
+/** Touffe d'herbe sèche qui perce la neige : tiges jointes, pointes claires */
+export function grassTuft(seed: number) {
+  const v = new Vox();
+  for (let i = 0; i < 7; i++) {
+    const x0 = Math.round((hash(i, 1, seed) - 0.5) * 3);
+    const z0 = Math.round((hash(i, 2, seed) - 0.5) * 3);
+    const lean = hash(i, 3, seed) - 0.5;
+    const h = 2 + Math.floor(hash(i, 4, seed) * 2);
+    for (let y = 0; y <= h; y++) {
+      const x = x0 + Math.round(lean * y * 0.7);
+      v.set(x, y, z0, y === h ? 0xd8c98f : hash(x, y, z0 + seed) > 0.5 ? 0x8a7a48 : 0x5f7a44);
+    }
+  }
+  v.set(0, 0, 0, SNOW, 0, true);
+  return v;
+}
+
+/** Pile de cageots près des étals */
+export function crateStack() {
+  const v = new Vox();
+  const crate = (x0: number, y0: number, z0: number, w: number) => {
+    v.box(x0, y0, z0, x0 + w - 1, y0 + 2, z0 + w - 1, (x, y, z) => {
+      const wall = x === x0 || x === x0 + w - 1 || z === z0 || z === z0 + w - 1;
+      return wall ? (y === y0 + 1 ? WOOD_D : 0xb98350) : 0x5f3f26;
+    });
+  };
+  crate(-3, 0, -2, 6);
+  crate(-2, 3, -1, 5);
+  crate(-1, 6, 0, 3);
+  for (let x = -3; x <= 3; x++) for (let z = -2; z <= 3; z++) v.set(x, 3, z, SNOW, 0, true);
+  return v;
+}
+
+/** Tonneau cerclé */
+export function barrel() {
+  const v = new Vox();
+  for (let y = 0; y <= 5; y++) {
+    const r = y === 0 || y === 5 ? 1.6 : 2;
+    const iron = y === 1 || y === 4;
+    for (let x = -2; x <= 2; x++)
+      for (let z = -2; z <= 2; z++) {
+        if (Math.hypot(x, z) > r + 0.25) continue;
+        if (y === 5 && Math.hypot(x, z) > 1.3) continue;
+        const c = y === 5 ? (Math.hypot(x, z) < 0.8 ? SNOW : WOOD) : iron ? 0x3a4149 : hash(x, y, z) > 0.5 ? 0x9a6a3f : 0x8a5a34;
+        v.set(x, y, z, c, 0, c === SNOW);
+      }
+  }
   return v;
 }
 
